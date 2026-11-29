@@ -37,7 +37,17 @@ General broker settings and topic subscriptions can be customized in [`include/c
 ## MQTT Alert Triggering
 
 When connected to Wi-Fi and the MQTT broker:
-- The ESP32 subscribes to `sensor/#`.
-- Any MQTT message published to a topic starting with `sensor/` automatically triggers the synthesized Birdsong sound effect.
-- You can check network and MQTT connection status at any time in the Serial Monitor by pressing `4`.
- 
+- The ESP32 subscribes to `alert/#`.
+- Any MQTT message published to a topic starting with `alert/` is matched by name to a sound effect, or ignored if there is no match.
+- A match to `alert/tts` speaks the payload via eSpeak Next Generation. A robotic, but easily understood voice.
+- Serial terminal provides a menu, e.g. You can trigger a sound or check network and MQTT connection status.
+
+## Supported Alerts
+
+These alert sounds can be triggered by a topic starting with "alert":
+- "/doorbell" Typically used when someone is seen at the front porch
+- "/alert" For more serious alerts
+- "/birdsong" For alerts that aren't serious
+- "/cricket" Plays randomly (quietly) to prove the system is working, and to indicate temperature... just like a real cricket. 
+- "/chicken" Because we have chickens. And we care about them. And so do racoons. 
+- "/tts" Which speaks the payload
