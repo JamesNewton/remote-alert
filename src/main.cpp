@@ -12,7 +12,7 @@
 #define TTS_MAX_LEN 256
 #define TTS_QUEUE_LEN 4
 #define DAC_OUT_PIN 25
-#define IDLE_MUTE_DELAY_MS 500
+#define IDLE_MUTE_DELAY_MS 1000
 #define RAMP_DOWN_FRAMES 2
 
 AnalogAudioStream out;
@@ -771,18 +771,18 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     lastMqttMessageMillis = millis();
     mqttMessageReceived = true;
 
-    Serial.printf("[MQTT] Message received on topic: %s (len: %u)\n", topic, length);
+    Serial.printf("[MQTT] Topic: %s (len: %u)", topic, length);
     if (length > 0) {
         Serial.print("[MQTT] Payload: ");
         for (unsigned int i = 0; i < length && i < 128; i++) {
             Serial.print((char)payload[i]);
         }
         if (length > 128) Serial.print("...");
-        Serial.println();
     }
+    Serial.println();
 
     if (strcmp(topic, MQTT_TOPIC_TTS) == 0) {
-        Serial.println("[MQTT] -> TTS topic matched, queuing speech.");
+        Serial.println("[MQTT] -> TTS queuing");
         enqueueTTS((const char*)payload, length);
         return;
     } 

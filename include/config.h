@@ -11,14 +11,14 @@
 #endif
 
 // MQTT Broker Configuration
-// Hostname "aaeon-desktop" or IP "192.168.0.163"
+// Hostname "aaeon-desktop" or IP
 #define MQTT_BROKER "aaeon-desktop"
 #define MQTT_PORT 1883
 #define MQTT_CLIENT_ID "ESP32-RemoteAlert"
 
 // MQTT Topic Subscriptions
+#define MQTT_TOPIC_SUB "#" //process all topics for cricket monitor network health
 #define MQTT_TOPIC "alert"
-#define MQTT_TOPIC_SUB "/#" //process all topics for cricket monitor network health
 #define MQTT_TOPIC_TTS MQTT_TOPIC "/tts"
 #define MQTT_TOPIC_DOORBELL MQTT_TOPIC "/doorbell"
 #define MQTT_TOPIC_ALERT MQTT_TOPIC "/alert"
