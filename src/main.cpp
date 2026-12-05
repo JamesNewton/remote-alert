@@ -609,7 +609,7 @@ int calculateCricketChirpCount() {
     }
 
     // Minutes since last message:
-    // If < 1 minute, chirp count is CRICKET_MIN_CHIRPS (1).
+    // If < 1 minute, chirp count is CRICKET_MIN_CHIRPS.
     // If >= 2 minutes, chirp count matches the number of elapsed minutes.
     int chirps = (minutes <= 1) ? CRICKET_MIN_CHIRPS : minutes;
     if (chirps > CRICKET_MAX_CHIRPS) chirps = CRICKET_MAX_CHIRPS;
