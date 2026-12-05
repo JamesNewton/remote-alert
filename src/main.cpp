@@ -169,7 +169,7 @@ BirdChirp birdChirps[MAX_BIRD_CHIRPS];
 int birdTotalChirps = 0;
 
 // Cricket chirp configuration
-#define MAX_CRICKET_PULSES 16
+#define MAX_CRICKET_PULSES 160
 struct CricketPulse {
     uint32_t startSample;
     uint32_t attackEndSample;
@@ -451,7 +451,7 @@ void AudioTask(void *pvParameters) {
 
                     cricketPhase += cricketPhaseStep;
                     if (cricketPhase >= 2.0f * M_PI) cricketPhase -= 2.0f * M_PI;
-                    outSample = sinf(cricketPhase) * cricketEnv * 0.02f;//0.65f;
+                    outSample = sinf(cricketPhase) * cricketEnv * CRICKET_VOLUME;
                 }
 
                 soundSampleIndex = soundSampleIndex + 1;
@@ -575,30 +575,100 @@ void triggerBirdSong() {
     currentSound = SOUND_BIRDSONG;
 }
 
-// Generates a realistic field-cricket chirp burst (2-3 chirps of 3-4 rapid syllables)
-void triggerCricket() {
-    Serial.println("Cricket");
+// Returns current temperature in Celsius.
+// Currently reads the internal ESP32 chip temperature via temperatureRead().
+// When upgrading to an external sensor (e.g. BME280, AHT20, DS18B20),
+// read the sensor here and return the value in Celsius.
+float getTemperatureC() {
+    float temp = temperatureRead();
+    if (isnan(temp) || temp <= 0.0f) {
+        temp = 25.0f; // Safe fallback if sensor reading is invalid
+    }
+    return temp;
+}
+
+// Elapsed time tracking for MQTT messages (used for cricket chirp count)
+unsigned long lastMqttMessageMillis = 0;
+unsigned long lastMqttConnectedMillis = 0;
+bool mqttMessageReceived = false;
+
+// Auto-chirp interval tracking
+unsigned long lastCricketAutoChirpMillis = 0;
+unsigned long cricketAutoIntervalMillis = 0;
+
+int calculateCricketChirpCount() {
+    int minutes = 0;
+    if (mqttMessageReceived) {
+        unsigned long elapsedMs = millis() - lastMqttMessageMillis;
+        minutes = (int)(elapsedMs / 60000UL);
+    } else if (lastMqttConnectedMillis > 0) {
+        unsigned long elapsedMs = millis() - lastMqttConnectedMillis;
+        minutes = (int)(elapsedMs / 60000UL);
+    } else {
+        minutes = 0;
+    }
+
+    // Minutes since last message:
+    // If < 1 minute, chirp count is CRICKET_MIN_CHIRPS (1).
+    // If >= 2 minutes, chirp count matches the number of elapsed minutes.
+    int chirps = (minutes <= 1) ? CRICKET_MIN_CHIRPS : minutes;
+    if (chirps > CRICKET_MAX_CHIRPS) chirps = CRICKET_MAX_CHIRPS;
+    return chirps;
+}
+
+// Generates a temperature-modulated field-cricket chirp sequence.
+// Real crickets change their acoustics based on temperature (Dolbear's Law):
+// - Higher temperatures: higher wing stroke velocity -> higher carrier pitch (~4.9kHz),
+//   faster syllable rate (shorter pulse duration & gaps), and tighter gaps between chirps.
+// - Lower temperatures: sluggish -> lower carrier pitch (~3.9kHz), longer syllables,
+//   and longer pauses between chirps.
+// chirpCountOverride: If > 0, plays that exact number of chirps. If 0, uses minutes since last MQTT message.
+void triggerCricket(int chirpCountOverride = 0) {
     currentSound = SOUND_NONE;
 
-    float carrierFreq = 4200.0f + ((float)rand() / RAND_MAX) * 300.0f;
+    float tempC = getTemperatureC();
+    float tFactor = (tempC - CRICKET_TEMP_MIN_C) / (CRICKET_TEMP_MAX_C - CRICKET_TEMP_MIN_C);
+    if (tFactor < 0.0f) tFactor = 0.0f;
+    if (tFactor > 1.0f) tFactor = 1.0f;
+
+    // Carrier pitch: ~3900 Hz at cool temps up to ~4900 Hz at hot temps
+    float baseCarrier = 3900.0f + tFactor * 1000.0f;
+    float jitter = (((float)rand() / (float)RAND_MAX) - 0.5f) * 80.0f;
+    float carrierFreq = baseCarrier + jitter;
     cricketPhaseStep = 2.0f * M_PI * carrierFreq / SAMPLE_RATE;
 
-    int chirpCount = 1 + (rand() % 2); // 1 to 2 chirps
+    int chirpCount = (chirpCountOverride > 0) ? chirpCountOverride : calculateCricketChirpCount();
+    if (chirpCount < CRICKET_MIN_CHIRPS) chirpCount = CRICKET_MIN_CHIRPS;
+    if (chirpCount > CRICKET_MAX_CHIRPS) chirpCount = CRICKET_MAX_CHIRPS;
+
     int pulsesPerChirp = 3 + (rand() % 2); // 3 to 4 syllables per chirp
     if (chirpCount * pulsesPerChirp > MAX_CRICKET_PULSES) {
         pulsesPerChirp = MAX_CRICKET_PULSES / chirpCount;
+        if (pulsesPerChirp < 1) pulsesPerChirp = 1;
     }
 
-    const uint32_t pulseSamples = (uint32_t)(0.018f * SAMPLE_RATE); // 18ms syllable
-    const uint32_t attackSamples = (uint32_t)(0.003f * SAMPLE_RATE); // 3ms ramp up
-    const uint32_t decaySamples = (uint32_t)(0.005f * SAMPLE_RATE); // 5ms ramp down
-    const uint32_t pulseGapSamples = (uint32_t)(0.014f * SAMPLE_RATE); // 14ms between syllables
-    const uint32_t chirpGapSamples = (uint32_t)(0.200f * SAMPLE_RATE); // 200ms between chirps
+    // Syllable duration and gaps scale with temperature (faster/tighter when hot, slower/lazy when cool)
+    float pulseDuration = 0.022f - tFactor * 0.008f;   // 22ms (cool) down to 14ms (hot)
+    float pulseGap = 0.018f - tFactor * 0.010f;        // 18ms (cool) down to 8ms (hot)
+    float chirpGap = 0.380f - tFactor * 0.240f;        // 380ms (cool) down to 140ms (hot)
+
+    uint32_t pulseSamples = (uint32_t)(pulseDuration * SAMPLE_RATE);
+    uint32_t attackSamples = (uint32_t)(pulseDuration * 0.18f * SAMPLE_RATE);
+    if (attackSamples < 10) attackSamples = 10;
+    uint32_t decaySamples = (uint32_t)(pulseDuration * 0.28f * SAMPLE_RATE);
+    if (decaySamples < 10) decaySamples = 10;
+    uint32_t pulseGapSamples = (uint32_t)(pulseGap * SAMPLE_RATE);
+    uint32_t chirpGapSamples = (uint32_t)(chirpGap * SAMPLE_RATE);
+
+    Serial.printf("[Cricket] Temp: %.1fC (%.1fF) -> Pitch: %.0fHz, Chirps: %d (%d min since last MQTT)\n",
+                  tempC, tempC * 1.8f + 32.0f, carrierFreq, chirpCount,
+                  mqttMessageReceived ? (int)((millis() - lastMqttMessageMillis) / 60000UL) : 0);
 
     uint32_t curSample = (uint32_t)(0.02f * SAMPLE_RATE);
     int idx = 0;
     for (int c = 0; c < chirpCount; c++) {
         for (int p = 0; p < pulsesPerChirp; p++) {
+            if (idx >= MAX_CRICKET_PULSES) break;
             CricketPulse &pulse = cricketPulses[idx++];
             pulse.startSample = curSample;
             pulse.attackEndSample = curSample + attackSamples;
@@ -698,6 +768,9 @@ void enqueueTTS(const char* text, unsigned int length) {
 }
 
 void mqttCallback(char* topic, byte* payload, unsigned int length) {
+    lastMqttMessageMillis = millis();
+    mqttMessageReceived = true;
+
     Serial.printf("[MQTT] Message received on topic: %s (len: %u)\n", topic, length);
     if (length > 0) {
         Serial.print("[MQTT] Payload: ");
@@ -713,24 +786,24 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
         enqueueTTS((const char*)payload, length);
         return;
     } 
-    /* else if (strncmp(topic, MQTT_TOPIC, sizeof(MQTT_TOPIC) - 1) == 0) {
-        Serial.println("[MQTT] -> Topic matches.");
-        char payload_str[16];
-        if (length >= sizeof(payload_str)) {
-            length = sizeof(payload_str) - 1; 
+
+    if (strcmp(topic, MQTT_TOPIC_CRICKET) == 0) {
+        int count = 0;
+        if (length > 0) {
+            char numBuf[16];
+            unsigned int copyLen = (length < sizeof(numBuf) - 1) ? length : sizeof(numBuf) - 1;
+            memcpy(numBuf, payload, copyLen);
+            numBuf[copyLen] = '\0';
+            count = atoi(numBuf);
         }
-        memcpy(payload_str, payload, length);
-        payload_str[length] = '\0'; // CRITICAL: This makes it a valid C-string
-        if (atol(payload_str) < 70) return;
-        Serial.println("[MQTT] Triggering Birdsong!");
-        triggerBirdSong();
-    } */
+        triggerCricket(count);
+        return;
+    }
 
     static const std::unordered_map<std::string, std::function<void()>> commands = {
         {MQTT_TOPIC_DOORBELL, triggerDoorBell},
         {MQTT_TOPIC_ALERT, triggerAlert},
         {MQTT_TOPIC_BIRDSONG, triggerBirdSong},
-        {MQTT_TOPIC_CRICKET, triggerCricket},
         {MQTT_TOPIC_CHICKEN, triggerChicken}};
 
     auto command = commands.find(topic);
@@ -748,7 +821,7 @@ void setupWiFi() {
     }
     Serial.printf("[WiFi] Connecting to %s...\n", WIFI_SSID);
     WiFi.mode(WIFI_STA);
-    WiFi.setSleep(false); //power isn't an issue. Avoid spikes which cause audio pops.
+    //WiFi.setSleep(false); //power isn't an issue. Avoid spikes which cause audio pops.
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 }
 
@@ -777,6 +850,7 @@ void handleNetwork() {
 
                 if (connected) {
                     Serial.println("[MQTT] Connected successfully!");
+                    lastMqttConnectedMillis = millis();
                     if (mqttClient.subscribe(MQTT_TOPIC_SUB)) {
                         Serial.printf("[MQTT] Subscribed to topic: %s\n", MQTT_TOPIC_SUB);
                     } else {
@@ -802,6 +876,33 @@ void handleNetwork() {
     }
 }
 
+void handleCricketAutoChirp() {
+    if (!CRICKET_AUTO_CHIRP_ENABLED) return;
+
+    // Silence if unable to connect or connection lost (signals disconnected or offline status)
+    if (WiFi.status() != WL_CONNECTED || !mqttClient.connected()) {
+        return;
+    }
+
+    unsigned long now = millis();
+    if (cricketAutoIntervalMillis == 0) {
+        lastCricketAutoChirpMillis = now;
+        cricketAutoIntervalMillis = (unsigned long)random(CRICKET_MIN_INTERVAL_SEC, CRICKET_MAX_INTERVAL_SEC + 1) * 1000UL;
+        return;
+    }
+
+    if (now - lastCricketAutoChirpMillis >= cricketAutoIntervalMillis) {
+        lastCricketAutoChirpMillis = now;
+        cricketAutoIntervalMillis = (unsigned long)random(CRICKET_MIN_INTERVAL_SEC, CRICKET_MAX_INTERVAL_SEC + 1) * 1000UL;
+
+        // Do not interrupt active alert sounds or TTS speech
+        if (currentSound == SOUND_NONE && (ttsQueue == nullptr || uxQueueMessagesWaiting(ttsQueue) == 0)) {
+            Serial.println("[Cricket] Random periodic chirp triggered.");
+            triggerCricket();
+        }
+    }
+}
+
 void printNetworkStatus() {
     Serial.println("\n--- Network Status ---");
     Serial.printf("WiFi SSID: %s\n", WIFI_SSID);
@@ -813,6 +914,27 @@ void printNetworkStatus() {
     Serial.printf("MQTT Broker: %s:%d\n", MQTT_BROKER, MQTT_PORT);
     Serial.printf("MQTT Status: %s\n", mqttClient.connected() ? "Connected" : "Disconnected");
     Serial.printf("MQTT Subscribed Topics: %s, %s\n", MQTT_TOPIC_SUB, MQTT_TOPIC_TTS);
+
+    float curTemp = getTemperatureC();
+    Serial.printf("ESP32 Temperature: %.1f C (%.1f F)\n", curTemp, curTemp * 1.8f + 32.0f);
+
+    if (mqttMessageReceived) {
+        unsigned long elapsedSec = (millis() - lastMqttMessageMillis) / 1000UL;
+        Serial.printf("Last MQTT Message: %lu sec ago (%lu min) -> Chirp count: %d\n",
+                      elapsedSec, elapsedSec / 60UL, calculateCricketChirpCount());
+    } else if (lastMqttConnectedMillis > 0) {
+        unsigned long elapsedSec = (millis() - lastMqttConnectedMillis) / 1000UL;
+        Serial.printf("Last MQTT Message: None yet (%lu sec since connect) -> Chirp count: %d\n",
+                      elapsedSec, calculateCricketChirpCount());
+    } else {
+        Serial.println("Last MQTT Message: None received (MQTT disconnected)");
+    }
+
+    Serial.printf("Cricket Auto-Chirp: %s (interval %d-%ds, min: %d, max: %d)\n",
+                  CRICKET_AUTO_CHIRP_ENABLED ? (WiFi.status() == WL_CONNECTED && mqttClient.connected() ? "Active" : "Silenced (disconnected)") : "Disabled",
+                  CRICKET_MIN_INTERVAL_SEC, CRICKET_MAX_INTERVAL_SEC,
+                  CRICKET_MIN_CHIRPS, CRICKET_MAX_CHIRPS);
+
     Serial.printf("TTS Engine: %s (Free Heap: %u bytes, Largest Block: %u bytes)\n",
                   espeakReady ? "Ready" : "Failed",
                   (unsigned int)ESP.getFreeHeap(),
@@ -825,7 +947,7 @@ void printMenu() {
     Serial.println(" [1] Play Doorbell (Ding-Dong)");
     Serial.println(" [2] Play Double Alert Beep");
     Serial.println(" [3] Play Random Birdsong (Synthesized Chirps)");
-    Serial.println(" [4] Play Cricket");
+    Serial.println(" [4] Play Cricket (temp-modulated, minutes-chirp count)");
     Serial.println(" [5] Play Angry Chicken Clucking");
     Serial.println(" [6] Test TTS (\"Alert system ready\")");
     Serial.println(" [S] Network / MQTT Status");
@@ -835,6 +957,7 @@ void printMenu() {
 }
 
 void setup() {
+    setCpuFrequencyMhz(80); //slow down to run cooler for better temperature measurement
     Serial.begin(115200);
     delay(1000);
     Serial.println("\n=== ESP32 Remote Alert Initialized ===");
@@ -855,6 +978,7 @@ void setup() {
 
 void loop() {
     handleNetwork();
+    handleCricketAutoChirp();
 
     if (Serial.available() > 0) {
         char ch = Serial.read();
