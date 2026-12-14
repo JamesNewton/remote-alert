@@ -1,0 +1,204 @@
+{
+  "measurementSystem": "metric",
+  "length": 80,
+  "width": 100,
+  "height": 36,
+  "floor": 2,
+  "roof": 2,
+  "wall": 1,
+  "waterProof": true,
+  "sealThickness": 2,
+  "insertThickness": 2,
+  "insertHeight": 4,
+  "insertClearance": 0.04,
+  "showLid": true,
+  "showBase": true,
+  "showGrid": true,
+  "gridSpacing": 10,
+  "cornerRadius": 3,
+  "holes": [
+    {
+      "shape": "circle",
+      "surface": "top",
+      "diameter": 35,
+      "width": 10,
+      "length": 10,
+      "flatWidth": 11,
+      "rotation": 0,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "shape": "rectangle",
+      "surface": "back",
+      "diameter": 10,
+      "width": 16,
+      "length": 10,
+      "flatWidth": 11,
+      "rotation": 0,
+      "x": -5,
+      "y": -22
+    },
+    {
+      "shape": "square",
+      "surface": "right",
+      "width": 5,
+      "length": 6,
+      "diameter": 10,
+      "flatWidth": 11,
+      "rotation": 0,
+      "x": 0,
+      "y": 23.4
+    },
+    {
+      "shape": "square",
+      "surface": "right",
+      "width": 5,
+      "length": 10,
+      "diameter": 10,
+      "flatWidth": 11,
+      "rotation": 0,
+      "x": 0,
+      "y": 16.4
+    },
+    {
+      "shape": "square",
+      "surface": "right",
+      "width": 5,
+      "length": 10,
+      "diameter": 10,
+      "flatWidth": 11,
+      "rotation": 0,
+      "x": 0,
+      "y": 9.4
+    },
+    {
+      "shape": "circle",
+      "surface": "right",
+      "diameter": 4,
+      "width": 10,
+      "length": 10,
+      "flatWidth": 11,
+      "rotation": 0,
+      "y": 2.4,
+      "x": 1
+    },
+    {
+      "shape": "rectangle",
+      "surface": "front",
+      "diameter": 12.5,
+      "width": 16,
+      "length": 10,
+      "flatWidth": 11,
+      "rotation": 0,
+      "y": -22,
+      "x": -5
+    }
+  ],
+  "pcbMounts": [
+    {
+      "surface": "bottom",
+      "x": -41,
+      "y": 22.2,
+      "height": 5,
+      "outerDiameter": 6,
+      "screwDiameter": 2,
+      "chamfer": true
+    },
+    {
+      "surface": "bottom",
+      "x": -19.5,
+      "y": 22.2,
+      "height": 5,
+      "outerDiameter": 6,
+      "screwDiameter": 2,
+      "chamfer": true
+    },
+    {
+      "surface": "bottom",
+      "x": -41,
+      "y": -22.2,
+      "height": 5,
+      "outerDiameter": 6,
+      "screwDiameter": 2,
+      "chamfer": true
+    },
+    {
+      "surface": "bottom",
+      "x": -19.5,
+      "y": -22.2,
+      "height": 5,
+      "outerDiameter": 6,
+      "screwDiameter": 2,
+      "chamfer": true
+    },
+    {
+      "surface": "bottom",
+      "x": 30,
+      "y": 22.8,
+      "height": 5,
+      "outerDiameter": 6,
+      "screwDiameter": 2,
+      "chamfer": true
+    },
+    {
+      "surface": "bottom",
+      "x": 30,
+      "y": -22.8,
+      "height": 5,
+      "outerDiameter": 6,
+      "screwDiameter": 2,
+      "chamfer": true
+    }
+  ],
+  "internalWalls": [
+    {
+      "x": 0,
+      "y": 0,
+      "height": 2,
+      "length": 25,
+      "thickness": 2,
+      "rotation": 0
+    }
+  ],
+  "cableClamps": [],
+  "wallMounts": true,
+  "wallMountCount": 4,
+  "wallMountScrewDiameter": 3.98,
+  "lidScrews": true,
+  "lidScrewDiameter": 2.98,
+  "baseLidScrewDiameter": 2.88,
+  "lidScrewHoleType": "blind",
+  "lidScrewHoleDepth": 10,
+  "lidScrewNutWidth": 5.7,
+  "lidScrewNutDepth": 2.5,
+  "lidScrewRecessType": "none",
+  "lidScrewRecessDiameter": 6.2,
+  "lidScrewRecessDepth": 3,
+  "dinRailMount": false,
+  "dinRailOrientation": "horizontal",
+  "dinRailMountWidth": 15,
+  "dinRailScrewDiameter": 3.98,
+  "showDinRailMount": true,
+  "snapFit": {
+    "enabled": false,
+    "preset": 4,
+    "endPercent": 20,
+    "width": 8,
+    "depth": 0.8,
+    "height": 1.2,
+    "clearance": 0.15
+  },
+  "pcbPreview": {
+    "enabled": true,
+    "width": 26.5,
+    "length": 50,
+    "thickness": 1.6,
+    "componentHeight": 8,
+    "x": 30,
+    "y": 0
+  },
+  "baseBedChamfer": 0.6,
+  "lidBedChamfer": 0.6,
+  "lidTopChamfer": 0.4
+}
