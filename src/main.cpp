@@ -10,7 +10,7 @@
 #define SAMPLE_RATE 22050
 #define DMA_BUF_LEN 256
 #define TTS_MAX_LEN 256
-#define TTS_QUEUE_LEN 4
+#define QUEUE_LEN 8
 #define DAC_OUT_PIN 25
 #define IDLE_MUTE_DELAY_MS 1000
 #define RAMP_DOWN_FRAMES 2
@@ -130,10 +130,12 @@ TtsOutAdapter ttsOut;
 ESpeak espeak(ttsOut);
 bool espeakReady = false;
 
-struct TtsMessage {
-    char text[TTS_MAX_LEN];
-};
-QueueHandle_t ttsQueue = nullptr;
+// Forward declarations for trigger functions used in AudioTask
+void triggerDoorBell();
+void triggerAlert();
+void triggerBirdSong();
+void triggerCricket(int chirpCountOverride);
+void triggerChicken();
 
 // Network & MQTT objects
 WiFiClient espClient;
@@ -141,14 +143,23 @@ PubSubClient mqttClient(espClient);
 unsigned long lastMqttReconnectAttempt = 0;
 bool wifiConnectedReported = false;
 
-enum SoundType { 
-    SOUND_NONE, 
+enum SoundType {
+    SOUND_NONE,
     SOUND_DOORBELL,
     SOUND_ALERT,
     SOUND_BIRDSONG,
     SOUND_CRICKET,
-    SOUND_CHICKEN
+    SOUND_CHICKEN,
+    SOUND_TTS
 };
+
+struct SoundRequest {
+    SoundType type;
+    int cricketCount;
+    char text[TTS_MAX_LEN];
+};
+
+QueueHandle_t audioQueue = nullptr;
 
 volatile SoundType currentSound = SOUND_NONE;
 volatile uint32_t soundSampleIndex = 0;
@@ -285,45 +296,48 @@ void AudioTask(void *pvParameters) {
     unsigned long idleSinceMs = 0;
 
     while (true) {
-        // Process any queued TTS message exclusively from AudioTask to avoid concurrent out.write()
-        TtsMessage ttsMsg;
-        if (ttsQueue != nullptr && xQueueReceive(ttsQueue, &ttsMsg, 0) == pdTRUE) {
-            currentSound = SOUND_NONE;
-            if (espeakReady) {
-                wakeAudio();
-                Serial.printf("[TTS] Speaking: %s (Stack HWM: %u, Free Heap: %u)\n",
-                              ttsMsg.text,
-                              (unsigned int)uxTaskGetStackHighWaterMark(NULL),
-                              (unsigned int)ESP.getFreeHeap());
-                bool ok = espeak.say(ttsMsg.text);
-                ttsOut.flushFrame();
-                Serial.printf("[TTS] Finished (ok=%d, Stack HWM: %u, Free Heap: %u)\n",
-                              ok ? 1 : 0,
-                              (unsigned int)uxTaskGetStackHighWaterMark(NULL),
-                              (unsigned int)ESP.getFreeHeap());
-                if (!ok) {
-                    Serial.println("[TTS] ERROR: espeak.say() failed.");
-                }
-                idleSinceMs = millis();
-            }
-            continue;
-        }
-
+        // If nothing is playing, check for new sound requests in the audioQueue
         if (currentSound == SOUND_NONE) {
-            if (audioActive) {
-                if ((millis() - idleSinceMs) >= IDLE_MUTE_DELAY_MS) {
-                    muteAudio();
-                } else {
-                    memset(buffer, 0, sizeof(buffer));
-                    if (out.write((const uint8_t *)buffer, sizeof(buffer)) == 0) {
-                        Serial.println("[Audio] ERROR: out.write() timed out, recovering audio...");
-                        restartAudio();
+            SoundRequest req;
+            if (audioQueue != nullptr && xQueueReceive(audioQueue, &req, 0) == pdTRUE) {
+                if (req.type == SOUND_TTS) {
+                    if (espeakReady) {
+                        wakeAudio();
+                        Serial.printf("[TTS] Speaking: %s\n", req.text);
+                        bool ok = espeak.say(req.text);
+                        ttsOut.flushFrame();
+                        if (!ok) Serial.println("[TTS] ERROR: espeak.say() failed.");
+                        idleSinceMs = millis();
                     }
+                    continue;
+                }
+
+                // Start synthesized sound and fall straight through to render the first frame
+                switch (req.type) {
+                    case SOUND_DOORBELL: triggerDoorBell(); break;
+                    case SOUND_ALERT:    triggerAlert();    break;
+                    case SOUND_BIRDSONG: triggerBirdSong(); break;
+                    case SOUND_CRICKET:  triggerCricket(req.cricketCount); break;
+                    case SOUND_CHICKEN:  triggerChicken();  break;
+                    default:             break;
                 }
             } else {
-                vTaskDelay(pdMS_TO_TICKS(10));
+                // Queue is empty and nothing is playing
+                if (audioActive) {
+                    if ((millis() - idleSinceMs) >= IDLE_MUTE_DELAY_MS) {
+                        muteAudio();
+                    } else {
+                        memset(buffer, 0, sizeof(buffer));
+                        if (out.write((const uint8_t *)buffer, sizeof(buffer)) == 0) {
+                            Serial.println("[Audio] ERROR: out.write() timed out, recovering audio...");
+                            restartAudio();
+                        }
+                    }
+                } else {
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+                continue;
             }
-            continue;
         }
 
         wakeAudio();
@@ -742,28 +756,27 @@ void triggerChicken() {
 }
 
 void enqueueTTS(const char* text, unsigned int length) {
-    if (ttsQueue == nullptr || !espeakReady || text == nullptr || length == 0) return;
-
-    TtsMessage msg;
+    if (audioQueue == nullptr || !espeakReady || text == nullptr || length == 0) return;
+    SoundRequest req = {}; // Zero-initializes all fields
+    req.type = SOUND_TTS;
     unsigned int copyLen = length < (TTS_MAX_LEN - 1) ? length : (TTS_MAX_LEN - 1);
     unsigned int outIdx = 0;
     for (unsigned int i = 0; i < copyLen; i++) {
         unsigned char c = (unsigned char)text[i];
         if (c == '\r' || c == '\n' || c == '\t') {
-            msg.text[outIdx++] = ' ';
+            req.text[outIdx++] = ' ';
         } else if (c >= 32 && c != 127) {
-            msg.text[outIdx++] = (char)c;
+            req.text[outIdx++] = (char)c;
         }
     }
-    while (outIdx > 0 && msg.text[outIdx - 1] == ' ') {
+    while (outIdx > 0 && req.text[outIdx - 1] == ' ') {
         outIdx--;
     }
-    msg.text[outIdx] = '\0';
+    req.text[outIdx] = '\0';
 
     if (outIdx == 0) return;
-
-    if (xQueueSend(ttsQueue, &msg, 0) != pdTRUE) {
-        Serial.println("[TTS] WARNING: TTS queue full, dropping message.");
+    if (xQueueSend(audioQueue, &req, 0) != pdTRUE) {
+        Serial.println("[TTS] WARNING: Queue full, dropping message.");
     }
 }
 
@@ -796,22 +809,31 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
             numBuf[copyLen] = '\0';
             count = atoi(numBuf);
         }
-        triggerCricket(count);
+        SoundRequest req = {SOUND_CRICKET, count};
+        if (xQueueSend(audioQueue, &req, 0) != pdTRUE) {
+            Serial.println("[Cricket] WARNING: Queue full, dropping message.");
+        }
         return;
+    } 
+
+    SoundType type = SOUND_NONE;
+    if (strcmp(topic, MQTT_TOPIC_DOORBELL) == 0) {
+        type = SOUND_DOORBELL;
+    } else if (strcmp(topic, MQTT_TOPIC_ALERT) == 0) {
+        type = SOUND_ALERT;
+    } else if (strcmp(topic, MQTT_TOPIC_BIRDSONG) == 0) {
+        type = SOUND_BIRDSONG;
+    } else if (strcmp(topic, MQTT_TOPIC_CHICKEN) == 0) {
+        type = SOUND_CHICKEN;
     }
 
-    static const std::unordered_map<std::string, std::function<void()>> commands = {
-        {MQTT_TOPIC_DOORBELL, triggerDoorBell},
-        {MQTT_TOPIC_ALERT, triggerAlert},
-        {MQTT_TOPIC_BIRDSONG, triggerBirdSong},
-        {MQTT_TOPIC_CHICKEN, triggerChicken}};
-
-    auto command = commands.find(topic);
-    if (command != commands.end()) {
-        command->second();
-        return;
+    if (type != SOUND_NONE && audioQueue != nullptr) {
+        SoundRequest req = {};
+        req.type = type;
+        if (xQueueSend(audioQueue, &req, 0) != pdTRUE) {
+            Serial.println("[Sound] WARNING: Audio queue full, dropping request.");
+        }
     }
-
 }
 
 void setupWiFi() {
@@ -895,10 +917,14 @@ void handleCricketAutoChirp() {
         lastCricketAutoChirpMillis = now;
         cricketAutoIntervalMillis = (unsigned long)random(CRICKET_MIN_INTERVAL_SEC, CRICKET_MAX_INTERVAL_SEC + 1) * 1000UL;
 
-        // Do not interrupt active alert sounds or TTS speech
-        if (currentSound == SOUND_NONE && (ttsQueue == nullptr || uxQueueMessagesWaiting(ttsQueue) == 0)) {
+        // just skip it if active alert sounds or TTS speech
+        if (audioQueue != nullptr && currentSound == SOUND_NONE && uxQueueMessagesWaiting(audioQueue) == 0) {
             Serial.println("[Cricket] Random periodic chirp triggered.");
-            triggerCricket();
+            SoundRequest req = {};
+            strncpy(req.text, "Cricket chirp", TTS_MAX_LEN);
+            if (xQueueSend(audioQueue, &req, 0) != pdTRUE) {
+                Serial.println("[Cricket] Failed to queue cricket chirp.");
+            }
         }
     }
 }
@@ -961,10 +987,7 @@ void setup() {
     Serial.begin(115200);
     delay(1000);
     Serial.println("\n=== ESP32 Remote Alert Initialized ===");
-    ttsQueue = xQueueCreate(TTS_QUEUE_LEN, sizeof(TtsMessage));
-    if (ttsQueue == nullptr) {
-        Serial.println("[TTS] ERROR: Failed to create TTS queue!");
-    }
+    audioQueue = xQueueCreate(QUEUE_LEN, sizeof(SoundRequest));
     setupAudio();
     xTaskCreatePinnedToCore(AudioTask, "AudioTask", 8192, NULL, 5, NULL, 1);
 
