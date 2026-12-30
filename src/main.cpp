@@ -921,7 +921,7 @@ void handleCricketAutoChirp() {
         if (audioQueue != nullptr && currentSound == SOUND_NONE && uxQueueMessagesWaiting(audioQueue) == 0) {
             Serial.println("[Cricket] Random periodic chirp triggered.");
             SoundRequest req = {};
-            strncpy(req.text, "Cricket chirp", TTS_MAX_LEN);
+            req.type = SOUND_CRICKET;
             if (xQueueSend(audioQueue, &req, 0) != pdTRUE) {
                 Serial.println("[Cricket] Failed to queue cricket chirp.");
             }
