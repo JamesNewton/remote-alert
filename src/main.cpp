@@ -13,16 +13,11 @@
 #define QUEUE_LEN 8
 #define DAC_OUT_PIN 25
 #define IDLE_MUTE_DELAY_MS 1000
-#define RAMP_DOWN_FRAMES 2
+// #define RAMP_DOWN_FRAMES 80
 
 AnalogAudioStream out;
 AnalogConfig audioConfig;
 bool audioActive = false;
-
-void clampDacLow() { //to avoid noise when the DAC is idle
-    pinMode(DAC_OUT_PIN, OUTPUT);
-    digitalWrite(DAC_OUT_PIN, LOW);
-}
 
 void restartAudio() {
     Serial.println("[Audio] Restarting AnalogAudioStream...");
@@ -50,14 +45,22 @@ void wakeAudio() {
 void muteAudio() {
     if (!audioActive) return;
 
+    #if defined(RAMP_DOWN_FRAMES) && RAMP_DOWN_FRAMES > 0
     int16_t frame[DMA_BUF_LEN];
     const int totalSamples = RAMP_DOWN_FRAMES * DMA_BUF_LEN;
 
-    // Gentle ~23.2 ms linear ramp from mid-scale (0) down to 0V (-32768)
     for (int f = 0; f < RAMP_DOWN_FRAMES; f++) {
         for (int i = 0; i < DMA_BUF_LEN; i++) {
             float frac = (float)(f * DMA_BUF_LEN + i + 1) / (float)totalSamples;
-            frame[i] = (int16_t)(-32768.0f * frac);
+            // TPDF dither: sum of two uniform randoms in [-0.5, +0.5] scaled to 1 DAC LSB (256)
+            float r1 = ((float)rand() / (float)RAND_MAX) - 0.5f;
+            float r2 = ((float)rand() / (float)RAND_MAX) - 0.5f;
+            float desired = (-32768.0f * frac) + (r1 + r2) * 256.0f;
+
+            int32_t q = (int32_t)roundf(desired / 256.0f) * 256;
+            if (q < -32768) q = -32768;
+            if (q > 0) q = 0;
+            frame[i] = (int16_t)q;
         }
         out.write((const uint8_t *)frame, sizeof(frame));
     }
@@ -70,9 +73,9 @@ void muteAudio() {
         }
         out.write((const uint8_t *)frame, sizeof(frame));
     }
+    #endif
 
     out.end();
-    clampDacLow();
     audioActive = false;
 }
 
@@ -230,6 +233,9 @@ void setupAudio() {
     espeakReady = espeak.begin(50);
     if (espeakReady) {
         espeak.setVoice("en");
+        espeak.setParameter(espeakRATE, 110, 0);  // Set speech rate in wpm
+        espeak.setParameter(espeakPITCH, 60, 0);  // Set pitch as percentage of maximum
+        espeak.setParameter(espeakRANGE, 20, 0);  // Set range as percentage of maximum
         Serial.println("[TTS] eSpeak NG initialized.");
     } else {
         Serial.println("[TTS] ERROR: eSpeak NG failed to initialize!");
